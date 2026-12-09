@@ -24,6 +24,7 @@ docker compose logs -f      # 로그 보기
 
 - `WORKSPACE` 디렉터리는 컨테이너 안에 **같은 절대 경로로, 읽기 전용으로** 마운트됩니다. `SONARLINT_PROJECTS`의 경로는 모두 그 아래여야 합니다.
 - `restart: unless-stopped`라서 Docker가 다시 켜지면 컨테이너도 자동으로 뜹니다. 서버에서 받은 분석기와 동기화 데이터는 `data` 볼륨에 남습니다.
+- SELinux가 켜진 배포판(Fedora, RHEL 등)에서 컨테이너가 프로젝트 파일을 읽지 못하면, `docker-compose.yml`의 작업 디렉터리 마운트 옵션을 `:ro,z`로 바꾸세요.
 - 프로젝트 목록을 바꾸면 `.env`를 고친 뒤 `docker compose up -d`를 다시 실행합니다.
 
 ### 2) MCP 서버를 같은 네트워크에 붙인다
@@ -40,7 +41,8 @@ claude mcp add sonarqube \
      sonarsource/sonarqube-mcp
 ```
 
-- 내장 서버는 컨테이너 안의 127.0.0.1에만 열리므로 포트를 공개하지 않습니다. MCP 서버 컨테이너가 `--network container:sonarlint-headless`로 같은 네트워크 네임스페이스에 들어와 `localhost:64120`으로 접속합니다. Linux와 Docker Desktop에서 같은 설정을 씁니다.
+- 내장 서버는 컨테이너 안의 127.0.0.1에만 열리므로 포트를 공개하지 않습니다. MCP 서버 컨테이너가 `--network container:sonarlint-headless`로 같은 네트워크 네임스페이스에 들어와 `localhost:64120`으로 접속합니다.
+- 에이전트가 `docker run`을 직접 실행하므로, 쓰는 계정이 sudo 없이 docker를 쓸 수 있어야 합니다(`docker` 그룹 또는 rootless Docker).
 - 호스트 컨테이너가 떠 있어야 MCP 서버가 시작됩니다. 호스트 컨테이너를 재시작했다면 에이전트 세션도 다시 시작하세요. MCP 서버는 IDE 연결을 시작할 때 한 번만 확인하고, 붙어 있던 네트워크도 함께 사라집니다.
 
 ### 추가 설정
@@ -112,8 +114,7 @@ claude mcp add sonarqube \
      sonarsource/sonarqube-mcp
 ```
 
-- Linux: `--network=host` 필요 (호스트는 127.0.0.1에만 열려 있음)
-- macOS/Windows(Docker Desktop): `--network=host` 없이도 MCP 서버가 `host.docker.internal` 로 접속합니다.
+- `--network=host`가 필요합니다. 호스트는 127.0.0.1에만 열려 있습니다.
 - Orca 등 다른 에이전트도 같은 MCP 서버 설정을 쓰면 됩니다.
 
 연결되면 에이전트에서 `analyze_file_list` 도구에 **절대 경로** 목록을 넘겨 분석합니다.
@@ -146,7 +147,7 @@ build/install/sonarlint-headless/bin/sonarlint-headless \
 
 - **어떤 파일이 분석되나:** `--project` 아래 파일 중 git이 추적하거나 무시되지 않은 파일(`git ls-files --cached --others --exclude-standard`). git 저장소가 아니면 `node_modules`, `build` 등 흔한 디렉터리를 뺀 전체. 이 밖의 파일을 요청하면 `No files were found to be indexed` 오류가 납니다.
 - **새 파일/수정:** 새 파일은 파일 감시로 보통 1초 안에 인덱싱됩니다. 수정 내용은 분석할 때 디스크에서 바로 읽습니다.
-- **경로 표기:** 심볼릭 링크를 풀지 않습니다. 에이전트가 쓰는 경로와 같은 표기로 `--project`를 지정하세요 (예: macOS `/tmp` vs `/private/tmp`).
+- **경로 표기:** 심볼릭 링크를 풀지 않습니다. 에이전트가 쓰는 경로와 같은 표기로 `--project`를 지정하세요 (예: `~/work`가 심볼릭 링크라면 에이전트가 쓰는 쪽 경로로).
 - **속도:** 첫 분석은 분석기 로딩 때문에 수 초, 이후는 파일당 0.1~0.5초 정도입니다. MCP 서버의 요청 제한시간은 60초입니다.
 - **Java 정확도:** 컴파일된 클래스가 있으면 `-D sonar.java.binaries=...` 로 넘기면 더 많은 규칙이 동작합니다.
 - **로그의 `No workDir in SonarLint` 경고**는 sonarlint-core가 원래 내는 메시지로, 무시해도 됩니다.

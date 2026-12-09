@@ -48,10 +48,10 @@ IDE 없이 터미널이나 Orca 같은 에이전트 환경에서, AI 에이전�
 
 - 내장 서버는 **64120~64130 중 빈 포트**, **loopback(127.0.0.1)** 에만 바인딩된다.
 - MCP 서버는 IDE 모드 여부를 **기동 시점에 한 번만** 판단한다 → **호스트를 먼저 띄우고 MCP 서버를 시작**해야 한다.
-- MCP 서버를 Docker로 띄우면: Linux는 `--network=host`, macOS/Windows는 `host.docker.internal`로 자동 접속.
+- 대상 환경은 Linux. 호스트를 직접 실행하고 MCP 서버만 Docker로 띄우면 MCP 서버에 `--network=host`가 필요하다.
 - 호스트도 Docker(compose)로 띄우면: 내장 서버가 컨테이너의 loopback에만 열리므로 포트 공개로는 닿지 않는다.
   MCP 서버 컨테이너를 `--network container:sonarlint-headless`로 같은 네트워크 네임스페이스에 붙인다.
-  MCP 서버는 `host.docker.internal`이 풀리면 그쪽을 쓰므로(Docker Desktop), 호스트 컨테이너의 `/etc/hosts`에서 이 이름을 127.0.0.1로 고정한다.
+  MCP 서버는 `host.docker.internal`이 풀리면 그쪽을 쓰므로(Linux용 포함 Docker Desktop), 호스트 컨테이너의 `/etc/hosts`에서 이 이름을 127.0.0.1로 고정한다.
   컨테이너 안에서도 프로젝트 경로가 호스트와 같아야 한다(MCP 서버는 에이전트가 준 절대 경로를 그대로 넘김).
 
 ### 3.2 호스트가 할 일
