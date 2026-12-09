@@ -8,6 +8,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardWatchEventKinds;
@@ -101,7 +102,8 @@ final class ProjectFileIndex implements Closeable {
   void startWatching(Duration rescanInterval) {
     try {
       watchService = project.root().getFileSystem().newWatchService();
-      executor.execute(() -> registerDirectories(files));
+      // synchronously, so that nothing created right after startup is missed
+      registerDirectories(files);
       watchThread = new Thread(this::watchLoop, "file-watch-" + project.name());
       watchThread.setDaemon(true);
       watchThread.start();
@@ -132,7 +134,17 @@ final class ProjectFileIndex implements Closeable {
       } catch (Exception closedService) {
         return;
       }
-      key.pollEvents();
+      var dir = (Path) key.watchable();
+      for (var event : key.pollEvents()) {
+        // Watch new directories right away: files written into them before the debounced rescan runs would
+        // otherwise only be found by the periodic rescan.
+        if (event.kind() == StandardWatchEventKinds.ENTRY_CREATE && event.context() instanceof Path name) {
+          var child = dir.resolve(name);
+          if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+            registerTree(child);
+          }
+        }
+      }
       if (!key.reset()) {
         synchronized (watchedDirs) {
           watchedDirs.remove((Path) key.watchable());
@@ -187,8 +199,7 @@ final class ProjectFileIndex implements Closeable {
   }
 
   private void registerDirectories(Iterable<Path> relativeFiles) {
-    var service = watchService;
-    if (service == null) {
+    if (watchService == null) {
       return;
     }
     var dirs = new HashSet<Path>();
@@ -199,18 +210,46 @@ final class ProjectFileIndex implements Closeable {
         parent = parent.getParent();
       }
     }
+    dirs.forEach(this::watch);
+  }
+
+  private void registerTree(Path start) {
+    try {
+      Files.walkFileTree(start, new SimpleFileVisitor<>() {
+        @Override
+        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+          if (DEFAULT_EXCLUDED_DIRS.contains(String.valueOf(dir.getFileName()))) {
+            return FileVisitResult.SKIP_SUBTREE;
+          }
+          watch(dir);
+          return FileVisitResult.CONTINUE;
+        }
+
+        @Override
+        public FileVisitResult visitFileFailed(Path file, IOException exc) {
+          return FileVisitResult.CONTINUE;
+        }
+      });
+    } catch (IOException e) {
+      Log.debug("Cannot watch " + start + ": " + e.getMessage());
+    }
+  }
+
+  private void watch(Path dir) {
+    var service = watchService;
+    if (service == null) {
+      return;
+    }
     synchronized (watchedDirs) {
-      for (var dir : dirs) {
-        if (watchedDirs.contains(dir)) {
-          continue;
-        }
-        try {
-          dir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE);
-          watchedDirs.add(dir);
-        } catch (IOException e) {
-          // e.g. inotify watch limit reached: the periodic rescan still covers this directory
-          Log.debug("Cannot watch " + dir + ": " + e.getMessage());
-        }
+      if (watchedDirs.contains(dir)) {
+        return;
+      }
+      try {
+        dir.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_DELETE);
+        watchedDirs.add(dir);
+      } catch (IOException e) {
+        // e.g. inotify watch limit reached: the periodic rescan still covers this directory
+        Log.debug("Cannot watch " + dir + ": " + e.getMessage());
       }
     }
   }

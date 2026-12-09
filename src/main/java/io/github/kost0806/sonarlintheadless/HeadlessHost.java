@@ -213,6 +213,7 @@ public final class HeadlessHost implements AutoCloseable {
 
   @Override
   public void close() {
+    client.markShuttingDown();
     indexes.forEach(ProjectFileIndex::close);
     var rpc = server;
     if (rpc != null) {

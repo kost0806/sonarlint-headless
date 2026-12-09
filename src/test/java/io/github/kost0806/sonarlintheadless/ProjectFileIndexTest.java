@@ -1,7 +1,7 @@
 package io.github.kost0806.sonarlintheadless;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,7 +44,7 @@ class ProjectFileIndexTest {
 
   @Test
   void git_listing_honours_gitignore_and_includes_untracked_files() throws Exception {
-    assumeThat(git("init", "-q")).isZero();
+    assumeTrue(git("init", "-q") == 0, "git not available");
     write(".gitignore", "generated/\n");
     write("src/Tracked.java");
     write("generated/Gen.java");
@@ -60,7 +60,7 @@ class ProjectFileIndexTest {
 
   @Test
   void git_listing_drops_tracked_files_deleted_from_disk() throws Exception {
-    assumeThat(git("init", "-q")).isZero();
+    assumeTrue(git("init", "-q") == 0, "git not available");
     write("a.py");
     write("b.py");
     assertThat(git("add", "-A")).isZero();

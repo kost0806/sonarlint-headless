@@ -56,6 +56,7 @@ final class HeadlessClient implements SonarLintRpcClientDelegate {
   private final Map<String, ProjectFileIndex> indexesByScope = new ConcurrentHashMap<>();
   private final Map<String, Boolean> readinessByScope = new ConcurrentHashMap<>();
   private final CompletableFuture<Integer> embeddedServerPort = new CompletableFuture<>();
+  private volatile boolean shuttingDown;
 
   HeadlessClient(HostConfig config) {
     this.config = config;
@@ -63,6 +64,14 @@ final class HeadlessClient implements SonarLintRpcClientDelegate {
 
   void register(ProjectFileIndex index) {
     indexesByScope.put(index.project().scopeId(), index);
+  }
+
+  /**
+   * From now on the backend's own shutdown noise (e.g. its HTTP client reactor complaining about closed selectors) is
+   * logged at DEBUG only.
+   */
+  void markShuttingDown() {
+    shuttingDown = true;
   }
 
   CompletableFuture<Integer> embeddedServerPort() {
@@ -217,6 +226,9 @@ final class HeadlessClient implements SonarLintRpcClientDelegate {
       case DEBUG -> Log.Level.DEBUG;
       case TRACE -> Log.Level.TRACE;
     };
+    if (shuttingDown && level.ordinal() < Log.Level.DEBUG.ordinal()) {
+      level = Log.Level.DEBUG;
+    }
     if (!Log.isEnabled(level)) {
       return;
     }

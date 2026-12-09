@@ -53,7 +53,7 @@ class HeadlessHostIntegrationTest {
       """);
     write("app/util.py", """
       def check(value):
-          unused = 1
+          leftover = 1
           return value
       """);
     spec = ProjectSpec.parse(project.toString());
@@ -105,7 +105,8 @@ class HeadlessHostIntegrationTest {
   void picks_up_edits_without_notification() throws Exception {
     write("src/main/java/demo/Edited.java", "package demo;\nclass Edited {\n  void f() { int a = 1; }\n}\n");
     host.rescanNow();
-    assertThat(analyze(file("src/main/java/demo/Edited.java"))).extracting("ruleKey").contains("java:S1481");
+    // didUpdateFileSystem is an asynchronous notification: wait until the backend knows the new file
+    assertThat(awaitFindings(file("src/main/java/demo/Edited.java"))).extracting("ruleKey").contains("java:S1481");
 
     write("src/main/java/demo/Edited.java", "package demo;\nclass Edited {\n  int f() { return 1; }\n}\n");
 
@@ -116,14 +117,7 @@ class HeadlessHostIntegrationTest {
   void indexes_files_created_after_startup() throws Exception {
     write("app/later/created.py", "def g():\n    tmp = 2\n    return 3\n");
 
-    var deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-    List<Finding> findings = List.of();
-    while (findings.isEmpty() && System.nanoTime() < deadline) {
-      Thread.sleep(200);
-      findings = analyzeOrEmpty(file("app/later/created.py"));
-    }
-
-    assertThat(findings).extracting("ruleKey", "line").contains(tuple("python:S1481", 2));
+    assertThat(awaitFindings(file("app/later/created.py"))).extracting("ruleKey", "line").contains(tuple("python:S1481", 2));
   }
 
   @Test
@@ -174,9 +168,21 @@ class HeadlessHostIntegrationTest {
     return parse(response.body());
   }
 
-  private static List<Finding> analyzeOrEmpty(Path... files) throws Exception {
-    var response = post(List.of(files));
-    return response.statusCode() == 200 ? parse(response.body()) : List.of();
+  /**
+   * Analyzes a file that was just created, retrying until the host has indexed it.
+   */
+  private static List<Finding> awaitFindings(Path file) throws Exception {
+    var deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+    while (true) {
+      var response = post(List.of(file));
+      if (response.statusCode() == 200) {
+        return parse(response.body());
+      }
+      if (System.nanoTime() > deadline) {
+        throw new AssertionError("File never got indexed: " + response.body());
+      }
+      Thread.sleep(200);
+    }
   }
 
   private static List<Finding> parse(String body) {
