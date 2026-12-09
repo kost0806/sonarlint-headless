@@ -63,6 +63,8 @@ public final class HeadlessHost implements AutoCloseable {
     validate();
     Files.createDirectories(config.storageRoot());
     Files.createDirectories(config.workDir());
+    // A port file left by a killed process would announce readiness too early (e.g. to a container health check).
+    Files.deleteIfExists(config.portFile());
 
     // Files must be known before the scopes are added: the backend lists them right away.
     for (var project : config.projects()) {

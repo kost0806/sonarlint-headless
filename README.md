@@ -9,14 +9,69 @@ AI 에이전트 ──MCP──▶ SonarQube MCP Server ──HTTP(127.0.0.1:641
 
 설계와 배경은 [docs/PLAN.md](docs/PLAN.md)를 보세요.
 
-## 준비물
+## Docker Compose로 실행 (권장)
+
+준비물은 Docker(Compose v2), 사내 SonarQube Community Build **25.1 이상**과 사용자 토큰입니다. Java와 Node.js는 이미지에 들어 있습니다.
+
+### 1) 설정하고 띄운다
+
+```bash
+cp .env.example .env        # WORKSPACE, SONARLINT_PROJECTS, SONARQUBE_URL, SONARQUBE_TOKEN 채우기
+docker compose up -d --build
+docker compose ps           # STATUS가 (healthy)면 준비 완료
+docker compose logs -f      # 로그 보기
+```
+
+- `WORKSPACE` 디렉터리는 컨테이너 안에 **같은 절대 경로로, 읽기 전용으로** 마운트됩니다. `SONARLINT_PROJECTS`의 경로는 모두 그 아래여야 합니다.
+- `restart: unless-stopped`라서 Docker가 다시 켜지면 컨테이너도 자동으로 뜹니다. 서버에서 받은 분석기와 동기화 데이터는 `data` 볼륨에 남습니다.
+- 프로젝트 목록을 바꾸면 `.env`를 고친 뒤 `docker compose up -d`를 다시 실행합니다.
+
+### 2) MCP 서버를 같은 네트워크에 붙인다
+
+Claude Code 예시:
+
+```bash
+claude mcp add sonarqube \
+  -e SONARQUBE_URL=https://sonarqube.example.corp \
+  -e SONARQUBE_TOKEN=$SONARQUBE_TOKEN \
+  -e SONARQUBE_IDE_PORT=64120 \
+  -- docker run --init -i --rm --network container:sonarlint-headless \
+     -e SONARQUBE_URL -e SONARQUBE_TOKEN -e SONARQUBE_IDE_PORT \
+     sonarsource/sonarqube-mcp
+```
+
+- 내장 서버는 컨테이너 안의 127.0.0.1에만 열리므로 포트를 공개하지 않습니다. MCP 서버 컨테이너가 `--network container:sonarlint-headless`로 같은 네트워크 네임스페이스에 들어와 `localhost:64120`으로 접속합니다. Linux와 Docker Desktop에서 같은 설정을 씁니다.
+- 호스트 컨테이너가 떠 있어야 MCP 서버가 시작됩니다. 호스트 컨테이너를 재시작했다면 에이전트 세션도 다시 시작하세요. MCP 서버는 IDE 연결을 시작할 때 한 번만 확인하고, 붙어 있던 네트워크도 함께 사라집니다.
+
+### 추가 설정
+
+같은 디렉터리에 `docker-compose.override.yml`을 두면 compose가 자동으로 합칩니다(git에서 제외됨).
+
+```yaml
+services:
+  sonarlint-headless:
+    environment:
+      # SonarQube 인증서가 사내 CA로 서명된 경우
+      SONARLINT_TRUST_STORE: /certs/company.p12
+      SONARLINT_TRUST_STORE_PASSWORD: changeit
+    volumes:
+      - ${HOME}/certs/company.p12:/certs/company.p12:ro
+    # 그 밖의 옵션은 command로 넘깁니다 (아래 옵션 표 참고)
+    command: ["-D", "sonar.java.binaries=build/classes/java/main"]
+```
+
+Docker Hub에서 베이스 이미지를 받지 못하면 같은 파일에서 `build.args`로 `JDK_IMAGE`, `JRE_IMAGE`, `NODE_IMAGE`를 미러 주소로 바꿀 수 있습니다.
+
+## 직접 실행 (Docker 없이)
+
+### 준비물
 
 - Java 21 이상 (또는 아래의 JRE 포함 빌드)
 - JS/TS/CSS 분석: Node.js (`PATH`에 있거나 `--node`로 지정)
 - 사내 SonarQube Community Build **25.1 이상** (MCP 서버 요구사항)과 사용자 토큰
 - SonarQube MCP Server (Docker 이미지 `sonarsource/sonarqube-mcp`)
 
-## 빌드
+### 빌드
 
 ```bash
 ./gradlew installDist                        # 시스템 Java 21 사용
@@ -25,9 +80,9 @@ AI 에이전트 ──MCP──▶ SonarQube MCP Server ──HTTP(127.0.0.1:641
 
 결과물: `build/install/sonarlint-headless/bin/sonarlint-headless`
 
-## 실행
+### 실행
 
-### 1) 호스트를 먼저 띄운다
+#### 1) 호스트를 먼저 띄운다
 
 ```bash
 export SONAR_TOKEN=<사내 SonarQube 사용자 토큰>
@@ -41,7 +96,7 @@ build/install/sonarlint-headless/bin/sonarlint-headless \
 - 분석기는 SonarQube 서버에서 내려받고, 규칙은 해당 프로젝트의 **품질 프로파일**을 따릅니다.
 - 종료: `Ctrl+C`
 
-### 2) MCP 서버를 연결한다 (호스트를 띄운 뒤에 시작)
+#### 2) MCP 서버를 연결한다 (호스트를 띄운 뒤에 시작)
 
 MCP 서버는 IDE 연결 여부를 **시작할 때 한 번만** 확인합니다. 호스트를 재시작했다면 에이전트 세션(MCP 서버)도 다시 시작하세요.
 
@@ -63,7 +118,7 @@ claude mcp add sonarqube \
 
 연결되면 에이전트에서 `analyze_file_list` 도구에 **절대 경로** 목록을 넘겨 분석합니다.
 
-### standalone 모드 (서버 없이 점검용)
+#### standalone 모드 (서버 없이 점검용)
 
 ```bash
 build/install/sonarlint-headless/bin/sonarlint-headless \
