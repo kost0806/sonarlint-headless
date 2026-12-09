@@ -1,1 +1,1 @@
-rootProject.name = "sonarlint-cli"
+rootProject.name = "sonarlint-headless"
